@@ -141,88 +141,107 @@ fun MinimalDropdownMenu(onThemeSelected: (AppTheme) -> Unit) {
     }
 }
 
-fun checkRowWinner(board: List<Player?>): Player? {
-    if (board[0] != null && board[0] == board[1] && board[1] == board[2]) return board[0]
-    if (board[3] != null && board[3] == board[4] && board[4] == board[5]) return board[3]
-    if (board[6] != null && board[6] == board[7] && board[7] == board[8]) return board[6]
-    return null
+
+private val winningCells = listOf(
+    listOf(0, 1, 2), listOf(3, 4, 5), listOf(6, 7, 8), // rows
+    listOf(0, 3, 6), listOf(1, 4, 7), listOf(2, 5, 8), // columns
+    listOf(0, 4, 8), listOf(2, 4, 6)                  // diagonals
+)
+
+private fun checkWinningCell(
+    board: List<Player?>, player: Player
+): Boolean = winningCells.any { cell ->
+    cell.all { index -> board[index] == player }
 }
 
-fun checkColumnWinner(board: List<Player?>): Player? {
-    if (board[0] != null && board[0] == board[3] && board[3] == board[6]) return board[0]
-    if (board[1] != null && board[1] == board[4] && board[4] == board[7]) return board[1]
-    if (board[2] != null && board[2] == board[5] && board[5] == board[8]) return board[2]
-    return null
+
+private fun validBoard(board: List<Player?>): Boolean =
+    board.size == 9 && board.count { it == Player.X } <= 5 && board.count { it === Player.O } <= 4 && !(checkWinningCell(
+        board, Player.X
+    ) && checkWinningCell(board, Player.O))
+
+fun checkWinner(board: List<Player?>): Player? = when {
+    checkWinningCell(board, Player.X) && checkWinningCell(board, Player.O) -> null
+    checkWinningCell(board, Player.X) -> Player.X
+    checkWinningCell(board, Player.O) -> Player.O
+    else -> null
 }
 
-fun checkDiagonalWinner(board: List<Player?>): Player? {
-    if (board[0] != null && board[0] == board[4] && board[4] == board[8]) return board[0]
-    if (board[2] != null && board[2] == board[4] && board[4] == board[6]) return board[2]
-    return null
+fun gamePhase(board: List<Player?>): GamePhase = when {
+    checkWinner(board) != null -> GamePhase.WON
+    board.all { it != null } -> GamePhase.DRAW
+    else -> GamePhase.PLAYING
 }
 
-fun checkWinner(board: List<Player?>): Player? {
-    return checkRowWinner(board) ?: checkColumnWinner(board) ?: checkDiagonalWinner(board)
-}
+class TicTacToeState private constructor(
+    val cells: List<Player?>, val currentPlayer: Player?, val gameStat: GameStat
+) {
+    val gamePhase: GamePhase
+        get() = gamePhase(cells)
 
-fun makeMove(state: TicTacToeUiState, position: Int): TicTacToeUiState {
+    val winner: Player?
+        get() = checkWinner(cells)
 
-    if (state.gamePhase != GamePhase.PLAYING) return state
+    companion object {
 
-    if (state.ticTacToeData.board[position] != null) {
-        return state
-    }
+        fun getValidTicTacToeState(
+            cells: List<Player?>, currentPlayer: Player?, gameStat: GameStat
+        ): TicTacToeState? {
+            if (!validBoard(cells)) return null
+            Log.d("Main_Activity", "TIC_TAC_TOE valid board: ${validBoard(cells)}")
+            val xPlayerCount = cells.count { it == Player.X }
+            val oPlayerCount = cells.count { it == Player.O }
 
-    val newBoard = state.ticTacToeData.board.toMutableList()
-    newBoard[position] = state.ticTacToeData.currentPlayer
+            Log.d("Main_Activity", "TIC_TAC_TOE x player count: $xPlayerCount")
+            Log.d("Main_Activity", "TIC_TAC_TOE o player count: $oPlayerCount")
 
-    val winner = checkWinner(newBoard)
-    if (winner != null) {
-        val updatedGameBoardForWinner = state.ticTacToeData.copy(
-            board = newBoard.toList()
-        )
+            return when (gamePhase(cells)) {
+                GamePhase.PLAYING -> {
+                    val player = currentPlayer ?: return null
 
-        val updatedWinnerStats = if (winner == Player.X) {
-            state.gameStat.copy(
-                x_wins = state.gameStat.x_wins + 1
-            )
-        } else {
-            state.gameStat.copy(
-                o_wins = state.gameStat.o_wins + 1
-            )
+                    Log.d("Main_Activity", "TIC_TAC_TOE player: $player")
+
+                    val isNextPlayer = when (player) {
+                        Player.X -> xPlayerCount == oPlayerCount
+                        Player.O -> xPlayerCount == oPlayerCount + 1
+                    }
+
+                    Log.d("Main_Activity", "TIC_TAC_TOE nextPlayer: $isNextPlayer")
+
+                    if (isNextPlayer) {
+                        TicTacToeState(cells.toList(), player, gameStat)
+                    } else null
+                }
+
+                GamePhase.WON -> {
+                    if (currentPlayer != null) return null
+
+                    val winningPlayer = when (checkNotNull(checkWinner(cells))) {
+                        Player.X -> xPlayerCount == oPlayerCount + 1
+                        Player.O -> xPlayerCount == oPlayerCount
+                    }
+
+                    Log.d("Main_Activity", "TIC_TAC_TOE winning player: $winningPlayer")
+
+                    if (winningPlayer) TicTacToeState(cells.toList(), null, gameStat) else null
+                }
+
+                GamePhase.DRAW -> {
+                    if (currentPlayer != null) return null
+
+                    if (xPlayerCount != 5 && oPlayerCount != 4) return null
+
+                    TicTacToeState(cells.toList(), null, gameStat)
+                }
+            }
         }
 
-        return state.copy(
-            gamePhase = GamePhase.WON,
-            ticTacToeData = updatedGameBoardForWinner,
-            gameStat = updatedWinnerStats,
-            winner = winner
-        )
+        fun initialState(): TicTacToeState = getValidTicTacToeState(
+            cells = List(9) { null }, currentPlayer = Player.X, gameStat = GameStat()
+        )!!
+
+
     }
-
-    if (newBoard.all { it != null }) {
-        val updatedGameBoardForDraw = state.ticTacToeData.copy(
-            board = newBoard.toList()
-        )
-
-        val updatedDrawStats = state.gameStat.copy(
-            draws = state.gameStat.draws + 1
-        )
-
-        return state.copy(
-            gamePhase = GamePhase.DRAW,
-            ticTacToeData = updatedGameBoardForDraw,
-            gameStat = updatedDrawStats
-        )
-    }
-
-    val updatedGameData = state.ticTacToeData.copy(
-        board = newBoard.toList(), currentPlayer = nextPlayer(state.ticTacToeData.currentPlayer)
-    )
-
-//        updateGameStateToFirebase()
-    return state.copy(ticTacToeData = updatedGameData)
-
 }
 
 @Composable
@@ -236,24 +255,24 @@ fun TicTacToeApp() {
 
     val ticTacToeUiState by machine.state.collectAsState()
 
-    fun updateGameStateToFirebase(uiState: TicTacToeUiState) {
-        val gameStat = GameStat(
-            x_wins = uiState.gameStat.x_wins,
-            o_wins = uiState.gameStat.o_wins,
-            draws = uiState.gameStat.draws
-        )
-        val gameState = GameState(
-            board = uiState.ticTacToeData.board.map { it?.name ?: "" },
-            currentPlayer = uiState.ticTacToeData.currentPlayer.name,
-            stats = gameStat,
-            gamePhase = uiState.gamePhase.name,
-            winner = uiState.winner?.name ?: ""
-        )
-
-        databaseReference.child("games").child("123").setValue(
-            gameState
-        ) { error, _ -> if (error == null) println("Success") else println("db ref error : $error") }
-    }
+//    fun updateGameStateToFirebase(uiState: TicTacToeUiState) {
+//        val gameStat = GameStat(
+//            x_wins = uiState.gameStat.x_wins,
+//            o_wins = uiState.gameStat.o_wins,
+//            draws = uiState.gameStat.draws
+//        )
+//        val gameState = GameState(
+//            board = uiState.ticTacToeData.board.map { it?.name ?: "" },
+//            currentPlayer = uiState.ticTacToeData.currentPlayer.name,
+//            stats = gameStat,
+//            gamePhase = uiState.gamePhase.name,
+//            winner = uiState.winner?.name ?: ""
+//        )
+//
+//        databaseReference.child("games").child("123").setValue(
+//            gameState
+//        ) { error, _ -> if (error == null) println("Success") else println("db ref error : $error") }
+//    }
 
     DisposableEffect(Unit) {
         val listener = object : ValueEventListener {
@@ -280,14 +299,14 @@ fun TicTacToeApp() {
                         else -> null
                     }
 
-                    val updatedUIState = TicTacToeUiState(
-                        TicTacToeData(board = updatedGameBoard, currentPlayer = latestPlayer),
-                        gameStat = remoteGameState.stats,
-                        gamePhase = remoteGamePhase,
-                        winner = remoteWinner
-                    )
+//                    val updatedUIState = TicTacToeUiState(
+//                        TicTacToeData(board = updatedGameBoard, currentPlayer = latestPlayer),
+//                        gameStat = remoteGameState.stats,
+//                        gamePhase = remoteGamePhase,
+//                        winner = remoteWinner
+//                    )
 
-                    machine.updateStateMachineFromFirebase(updatedUIState)
+//                    machine.updateStateMachineFromFirebase(updatedUIState)
                 }
 
             }
@@ -305,12 +324,6 @@ fun TicTacToeApp() {
         }
     }
 
-    fun applyLocalChange(change: () -> TicTacToeUiState) {
-        val before = machine.state.value
-        val after = change()
-        if (after !== before) updateGameStateToFirebase(after)
-    }
-
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
@@ -326,18 +339,15 @@ fun TicTacToeApp() {
                     ticTacToeUiState.gameStat.x_wins,
                     ticTacToeUiState.gameStat.o_wins,
                     ticTacToeUiState.gameStat.draws,
-                    ticTacToeUiState.ticTacToeData.currentPlayer
+                    currentPlayer = ticTacToeUiState.currentPlayer
                 )
                 RestartGameLandscape {
-//                    updateGameStateToFirebase()
-                    applyLocalChange { machine.reset() }
-//                    machine.reset()
+                    machine.reset()
                 }
             }
             GameBoardLandscape(
-                board = ticTacToeUiState.ticTacToeData.board, onCellClick = { position ->
-                    applyLocalChange { machine.dispatch(CellClicked(position)) }
-//                    machine.dispatch(CellClicked(position))
+                board = ticTacToeUiState.cells, onCellClick = { position ->
+                    machine.makeMove(position)
                 })
         }
 
@@ -351,17 +361,13 @@ fun TicTacToeApp() {
                 ticTacToeUiState.gameStat.o_wins,
                 ticTacToeUiState.gameStat.draws
             )
-            GameBoard(board = ticTacToeUiState.ticTacToeData.board, onCellClick = { position ->
-
-                applyLocalChange { machine.dispatch(CellClicked(position)) }
-//                machine.dispatch(CellClicked(position))
+            GameBoard(board = ticTacToeUiState.cells, onCellClick = { position ->
+                machine.makeMove(position)
             })
-            PlayerType(currentPlayer = ticTacToeUiState.ticTacToeData.currentPlayer)
+            PlayerType(currentPlayer = ticTacToeUiState.currentPlayer)
             Spacer(Modifier.padding(top = 40.dp))
             RestartGame {
-//                updateGameStateToFirebase()
-                applyLocalChange { machine.reset() }
-//                machine.reset()
+                machine.reset()
             }
         }
     }
@@ -497,7 +503,7 @@ fun GameBoard(board: List<Player?>, onCellClick: (Int) -> Unit) {
 }
 
 @Composable
-fun PlayerType(currentPlayer: Player) {
+fun PlayerType(currentPlayer: Player?) {
     Surface(
         shape = RoundedCornerShape(50.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -556,7 +562,7 @@ fun RestartGame(onReset: () -> Unit) {
 
 
 @Composable
-fun GameStatsRail(xWins: Long, oWins: Long, drawCount: Long, currentPlayer: Player) {
+fun GameStatsRail(xWins: Long, oWins: Long, drawCount: Long, currentPlayer: Player?) {
     Surface() {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
@@ -677,11 +683,9 @@ fun GameBoardLandscape(board: List<Player?>, onCellClick: (Int) -> Unit) {
 }
 
 enum class Player {
-    X, O
-}
+    X, O;
 
-fun nextPlayer(player: Player): Player {
-    return if (player == Player.X) Player.O else Player.X
+    fun nextPlayer(): Player = if (this == X) O else X
 }
 
 data class GameState(
@@ -702,70 +706,106 @@ enum class GamePhase {
     PLAYING, WON, DRAW
 }
 
-data class CellClicked(val position: Int)
-data class TicTacToeData(
-    val board: List<Player?> = List(9) { null },
-    val currentPlayer: Player = Player.X,
-)
 
-class TicTacToeMachine(initialState: TicTacToeUiState = TicTacToeUiState()) {
+class TicTacToeMachine(initialState: TicTacToeState = TicTacToeState.initialState()) {
     private val _state = MutableStateFlow(initialState)
-    val state: StateFlow<TicTacToeUiState> = _state.asStateFlow()
+    val state: StateFlow<TicTacToeState> = _state.asStateFlow()
 
 
-    fun dispatch(event: CellClicked): TicTacToeUiState {
-        _state.value = makeMove(_state.value, event.position)
-        return _state.value
+    private fun updateGameState(stateUpdater: (TicTacToeState) -> TicTacToeState?) {
+        stateUpdater(_state.value)?.let { _state.value = it }
+
     }
 
-    fun reset(): TicTacToeUiState {
-        _state.value = _state.value.copy(
-            ticTacToeData = TicTacToeData(), gamePhase = GamePhase.PLAYING, winner = null
+    fun makeMove(position: Int) = updateGameState { currentGameState ->
+
+        val currentPlayer = currentGameState.currentPlayer ?: return@updateGameState null
+
+        Log.d("Main_Activity", "TIC_TAC_TOE my player: $currentPlayer")
+        if (position !in 0..8) return@updateGameState null
+
+        if (currentGameState.cells[position] != null) return@updateGameState null
+
+        val latestBoard =
+            currentGameState.cells.toMutableList().also { it[position] = currentPlayer }.toList()
+
+        Log.d("Main_Activity", "TIC_TAC_TOE latest board: $latestBoard")
+
+        val latestPhase = gamePhase(latestBoard)
+
+        Log.d("Main_Activity", "TIC_TAC_TOE latest phase: $latestPhase")
+
+        val latestStats = when (latestPhase) {
+            GamePhase.PLAYING -> currentGameState.gameStat
+
+            GamePhase.WON -> when (checkNotNull(checkWinner(latestBoard))) {
+                Player.X -> currentGameState.gameStat.copy(
+                    x_wins = currentGameState.gameStat.x_wins + 1
+                )
+
+                Player.O -> currentGameState.gameStat.copy(
+                    o_wins = currentGameState.gameStat.o_wins + 1
+                )
+            }
+
+            GamePhase.DRAW -> currentGameState.gameStat.copy(
+                draws = currentGameState.gameStat.draws + 1
+            )
+        }
+
+        Log.d("Main_Activity", "TIC_TAC_TOE latest stats: $latestStats")
+
+        TicTacToeState.getValidTicTacToeState(
+            cells = latestBoard,
+            currentPlayer = if (latestPhase == GamePhase.PLAYING) currentPlayer.nextPlayer() else null,
+            gameStat = latestStats
+        ).also { updatedState ->
+            Log.d(
+                "Main_Activity",
+                "TIC_TAC_TOE updated state: cells=${updatedState?.cells}, currentPlayer=${updatedState?.currentPlayer}, gamePhase=${updatedState?.gamePhase}, winner=${updatedState?.winner},stats = ${updatedState?.gameStat}"
+            )
+        }
+
+    }
+
+
+    fun reset() = updateGameState { board ->
+
+        TicTacToeState.getValidTicTacToeState(
+            cells = List(9) { null }, currentPlayer = Player.X, gameStat = board.gameStat
         )
-        return _state.value
+
     }
 
-    fun updateStateMachineFromFirebase(remoteUiState: TicTacToeUiState) {
-        _state.value = remoteUiState
-    }
+//    fun updateStateMachineFromFirebase(remoteUiState: TicTacToeUiState) {
+//        _state.value = remoteUiState
+//    }
 
     companion object {
-        val Saver: Saver<TicTacToeMachine, *> = listSaver(save = { machine ->
+        val Saver: Saver<TicTacToeMachine, Any> = listSaver(save = { machine ->
             val uiState = machine.state.value
             listOf(
-                uiState.ticTacToeData.board.map { it?.name },
-                uiState.ticTacToeData.currentPlayer.name,
+                uiState.cells.map { it?.name },
+                uiState.currentPlayer?.name,
                 uiState.gameStat.x_wins,
                 uiState.gameStat.o_wins,
-                uiState.gameStat.draws,
-                uiState.gamePhase.name,
-                uiState.winner?.name
+                uiState.gameStat.draws
             )
         }, restore = { list ->
-            @Suppress("UNCHECKED_CAST") val boardList = (list[0] as List<String?>).map { name ->
-                name?.let { Player.valueOf(it) }
+            @Suppress("UNCHECKED_CAST") val cells = (list[0] as List<*>).map { name ->
+                if (name == null) null else Player.valueOf(name as String)
             }
-            val currentPlayer = Player.valueOf(list[1] as String)
+            val currentPlayer = (list[1] as String?)?.let { Player.valueOf(it) }
             val xWins = list[2] as Long
             val oWins = list[3] as Long
             val draws = list[4] as Long
-            val gamePhase = GamePhase.valueOf(list[5] as String)
-            val winner = (list[6] as? String)?.let { Player.valueOf(it) }
 
-            val restoredUiState = TicTacToeUiState(
-                ticTacToeData = TicTacToeData(board = boardList, currentPlayer = currentPlayer),
-                gameStat = GameStat(x_wins = xWins, o_wins = oWins, draws = draws),
-                gamePhase = gamePhase,
-                winner = winner
-            )
-            TicTacToeMachine(initialState = restoredUiState)
+            val restoredUiState = TicTacToeState.getValidTicTacToeState(
+                cells = cells,
+                currentPlayer = currentPlayer,
+                gameStat = GameStat(xWins, oWins, draws)
+            )!!
+            TicTacToeMachine(restoredUiState)
         })
     }
 }
-
-data class TicTacToeUiState(
-    val ticTacToeData: TicTacToeData = TicTacToeData(),
-    val gameStat: GameStat = GameStat(),
-    val gamePhase: GamePhase = GamePhase.PLAYING,
-    val winner: Player? = null
-)
