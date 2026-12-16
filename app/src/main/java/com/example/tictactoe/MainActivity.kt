@@ -244,6 +244,36 @@ class TicTacToeState private constructor(
     }
 }
 
+private fun TicTacToeState.toRemoteGameState() = GameState(
+    board = this.cells.map { it?.name ?: "" },
+    currentPlayer = this.currentPlayer?.name ?: "",
+    stats = this.gameStat,
+    gamePhase = this.gamePhase.name,
+    winner = this.winner?.name ?: "",
+)
+
+private fun GameState.toLocalTicTacToeState(): TicTacToeState? {
+    if (this.board.size != 9) return null
+    val cells = this.board.map { player ->
+
+        when (player) {
+            "X" -> Player.X
+            "O" -> Player.O
+            "" -> null
+            else -> return null
+        }
+    }
+
+    val player = when (this.currentPlayer) {
+        "X" -> Player.X
+        "O" -> Player.O
+        "" -> null
+        else -> return null
+    }
+
+    return TicTacToeState.getValidTicTacToeState(cells, player, stats)
+}
+
 @Composable
 fun TicTacToeApp() {
 
@@ -255,59 +285,37 @@ fun TicTacToeApp() {
 
     val ticTacToeUiState by machine.state.collectAsState()
 
-//    fun updateGameStateToFirebase(uiState: TicTacToeUiState) {
-//        val gameStat = GameStat(
-//            x_wins = uiState.gameStat.x_wins,
-//            o_wins = uiState.gameStat.o_wins,
-//            draws = uiState.gameStat.draws
-//        )
-//        val gameState = GameState(
-//            board = uiState.ticTacToeData.board.map { it?.name ?: "" },
-//            currentPlayer = uiState.ticTacToeData.currentPlayer.name,
-//            stats = gameStat,
-//            gamePhase = uiState.gamePhase.name,
-//            winner = uiState.winner?.name ?: ""
-//        )
-//
-//        databaseReference.child("games").child("123").setValue(
-//            gameState
-//        ) { error, _ -> if (error == null) println("Success") else println("db ref error : $error") }
-//    }
+    fun updateLocalTicTacToeStateToFirebase() {
+        databaseReference.child("games").child("123")
+            .setValue(machine.state.value.toRemoteGameState())
+    }
+
+    val onCellClick: (Int) -> Unit = { position ->
+        val currentState = machine.state.value
+        machine.makeMove(position)
+        if (machine.state.value != currentState) updateLocalTicTacToeStateToFirebase()
+    }
+
+    val onReset: () -> Unit = {
+        val currentState = machine.state.value
+        machine.reset()
+        if (machine.state.value != currentState) updateLocalTicTacToeStateToFirebase()
+    }
 
     DisposableEffect(Unit) {
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                val remoteGameState = snapshot.getValue(GameState::class.java)
+                val remoteGameState = snapshot.getValue(GameState::class.java) ?: return
 
-                Log.d("MainActivity_frd", "onDataChange:  $remoteGameState")
+                Log.d("Main_Activity", "TIC_TAC_TOE remote game state : $remoteGameState")
 
-                if (remoteGameState != null) {
-                    val updatedGameBoard: List<Player?> = remoteGameState.board.map {
-                        when (it) {
-                            "X" -> Player.X
-                            "O" -> Player.O
-                            else -> null
-                        }
-                    }
+                val localTicTacToeState = remoteGameState.toLocalTicTacToeState()
 
-                    val latestPlayer =
-                        if (remoteGameState.currentPlayer == "O") Player.O else Player.X
-                    val remoteGamePhase = GamePhase.valueOf(remoteGameState.gamePhase)
-                    val remoteWinner: Player? = when (remoteGameState.winner) {
-                        "X" -> Player.X
-                        "O" -> Player.O
-                        else -> null
-                    }
+                Log.d(
+                    "Main_Activity", "TIC_TAC_TOE local tic tac toe state : $localTicTacToeState"
+                )
 
-//                    val updatedUIState = TicTacToeUiState(
-//                        TicTacToeData(board = updatedGameBoard, currentPlayer = latestPlayer),
-//                        gameStat = remoteGameState.stats,
-//                        gamePhase = remoteGamePhase,
-//                        winner = remoteWinner
-//                    )
-
-//                    machine.updateStateMachineFromFirebase(updatedUIState)
-                }
+                localTicTacToeState?.let { machine.updateStateMachineFromFirebase(it) }
 
             }
 
@@ -342,12 +350,12 @@ fun TicTacToeApp() {
                     currentPlayer = ticTacToeUiState.currentPlayer
                 )
                 RestartGameLandscape {
-                    machine.reset()
+                    onReset()
                 }
             }
             GameBoardLandscape(
                 board = ticTacToeUiState.cells, onCellClick = { position ->
-                    machine.makeMove(position)
+                    onCellClick(position)
                 })
         }
 
@@ -362,12 +370,12 @@ fun TicTacToeApp() {
                 ticTacToeUiState.gameStat.draws
             )
             GameBoard(board = ticTacToeUiState.cells, onCellClick = { position ->
-                machine.makeMove(position)
+                onCellClick(position)
             })
             PlayerType(currentPlayer = ticTacToeUiState.currentPlayer)
             Spacer(Modifier.padding(top = 40.dp))
             RestartGame {
-                machine.reset()
+                onReset()
             }
         }
     }
@@ -387,9 +395,6 @@ fun TicTacToeApp() {
         }
     }
 
-//    LaunchedEffect(ticTacToeUiState) {
-//        updateGameStateToFirebase(ticTacToeUiState)
-//    }
 }
 
 @Preview(showBackground = true)
@@ -697,9 +702,9 @@ data class GameState(
 )
 
 data class GameStat(
-    @get:PropertyName("x_wins") val x_wins: Long = 0L,
-    @get:PropertyName("o_wins") val o_wins: Long = 0L,
-    @get:PropertyName("draws") val draws: Long = 0L
+    @get:PropertyName("x_wins") @set:PropertyName("x_wins") var x_wins: Long = 0L,
+    @get:PropertyName("o_wins") @set:PropertyName("o_wins") var o_wins: Long = 0L,
+    @get:PropertyName("draws") @set:PropertyName("draws") var draws: Long = 0L
 )
 
 enum class GamePhase {
@@ -777,9 +782,10 @@ class TicTacToeMachine(initialState: TicTacToeState = TicTacToeState.initialStat
 
     }
 
-//    fun updateStateMachineFromFirebase(remoteUiState: TicTacToeUiState) {
-//        _state.value = remoteUiState
-//    }
+    fun updateStateMachineFromFirebase(remoteUiState: TicTacToeState) {
+        if (_state.value == remoteUiState) return
+        _state.value = remoteUiState
+    }
 
     companion object {
         val Saver: Saver<TicTacToeMachine, Any> = listSaver(save = { machine ->
