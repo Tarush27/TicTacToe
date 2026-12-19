@@ -303,7 +303,7 @@ private fun getDeviceModel(): String {
     }
 }
 
-private fun claimSeat(
+private fun claimRemotePlayer(
     playersRef: DatabaseReference, deviceId: String, model: String, onResult: (Player?) -> Unit
 ) {
     playersRef.runTransaction(object : Transaction.Handler {
@@ -365,6 +365,7 @@ fun TicTacToeApp() {
     val ticTacToeUiState by machine.state.collectAsState()
 
     var myPlayer by rememberSaveable { mutableStateOf<Player?>(null) }
+    Log.d("Main_Activity", "FRTD_REMOTE_PLAYER: $myPlayer")
 
     val canLocalPlayerMove =
         myPlayer != null && ticTacToeUiState.gamePhase == GamePhase.PLAYING && ticTacToeUiState.currentPlayer == myPlayer
@@ -472,11 +473,43 @@ fun TicTacToeApp() {
         }
     }
 
-    LaunchedEffect(ticTacToeUiState.gamePhase) {
+    LaunchedEffect(ticTacToeUiState.gamePhase, ticTacToeUiState.winner) {
         when (ticTacToeUiState.gamePhase) {
             GamePhase.WON -> {
-                Toast.makeText(context, "${ticTacToeUiState.winner} wins", Toast.LENGTH_SHORT)
-                    .show()
+
+                val winner = ticTacToeUiState.winner
+                val loser = if (winner == Player.X) Player.O else Player.X
+
+                // Read both seats so either device can show both models
+                playersRef.addListenerForSingleValueEvent(object : ValueEventListener {
+
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val xModel = snapshot.child("X").child("model").getValue(String::class.java)
+                            .orEmpty()
+
+                        val oModel = snapshot.child("O").child("model").getValue(String::class.java)
+                            .orEmpty()
+
+                        fun playerLabel(player: Player?): String {
+                            val model = if (player == Player.X) xModel else oModel
+
+                            return if (model.isNotBlank()) {
+                                "Player ${player?.name} ($model)".trim()
+                            } else {
+                                "Player ${player?.name}".trim()
+                            }
+                        }
+
+                        val message =
+                            "${playerLabel(winner)} wins\n" + "${playerLabel(loser)} loses".trim()
+
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {
+                        Log.d("Main_Activity", "databaseError: $error")
+                    }
+                })
             }
 
             GamePhase.DRAW -> {
@@ -493,7 +526,7 @@ fun TicTacToeApp() {
         val deviceId = getDeviceId(context)
         val model = getDeviceModel()
 
-        claimSeat(playersRef, deviceId, model) { player ->
+        claimRemotePlayer(playersRef, deviceId, model) { player ->
             if (player == null) {
                 Toast.makeText(
                     context, "Game is full", Toast.LENGTH_LONG
@@ -501,7 +534,7 @@ fun TicTacToeApp() {
             } else {
                 myPlayer = player
                 Toast.makeText(
-                    context, "You are Player ${player.name} ($model)", Toast.LENGTH_LONG
+                    context, "You are Player ${player.name} $model", Toast.LENGTH_LONG
                 ).show()
             }
         }
