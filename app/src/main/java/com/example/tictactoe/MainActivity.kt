@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -91,7 +92,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            var selectedTheme by rememberSaveable { mutableStateOf(AppTheme.DEFAULT) }
+            val gameReference = remember {
+                Firebase.database.reference.child("games").child("256")
+            }
+            val (selectedTheme, setTheme) = rememberSyncedTheme(gameReference)
+
             TicTacToeTheme(appTheme = selectedTheme) {
                 Scaffold(
                     topBar = {
@@ -100,7 +105,7 @@ class MainActivity : ComponentActivity() {
                                 "TicTacToe"
                             )
                         }, actions = {
-                            MinimalDropdownMenu(onThemeSelected = { selectedTheme = it })
+                            MinimalDropdownMenu(onThemeSelected = setTheme)
                         })
                     }
 
@@ -112,13 +117,44 @@ class MainActivity : ComponentActivity() {
                             .padding(innerPadding),
                         color = MaterialTheme.colorScheme.surface
                     ) {
-                        TicTacToeApp()
+                        TicTacToeApp(gameReference)
                     }
 
                 }
             }
         }
     }
+}
+
+@Composable
+private fun rememberSyncedTheme(
+    gameReference: DatabaseReference
+): Pair<AppTheme, (AppTheme) -> Unit> {
+    val themeRef = remember(gameReference) { gameReference.child("theme") }
+    var selectedTheme by rememberSaveable { mutableStateOf(AppTheme.DEFAULT) }
+
+    DisposableEffect(themeRef) {
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val remote = snapshot.getValue(String::class.java)
+                selectedTheme = AppTheme.entries.firstOrNull { it.name == remote }
+                    ?: AppTheme.DEFAULT
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                Log.d("Main_Activity", "theme databaseError: $error")
+            }
+        }
+        themeRef.addValueEventListener(listener)
+        onDispose { themeRef.removeEventListener(listener) }
+    }
+
+    val setTheme: (AppTheme) -> Unit = { theme ->
+        selectedTheme = theme
+        themeRef.setValue(theme.name)
+    }
+
+    return selectedTheme to setTheme
 }
 
 @Composable
@@ -352,11 +388,9 @@ private fun claimRemotePlayer(
 }
 
 @Composable
-fun TicTacToeApp() {
+fun TicTacToeApp(gameReference: DatabaseReference) {
 
-    val databaseReference: DatabaseReference = Firebase.database.reference
     val context = LocalContext.current
-    val gameReference = databaseReference.child("games").child("256")
     val remoteTicTacToeStateRef = gameReference.child("state")
     val playersRef = gameReference.child("players")
 
@@ -546,7 +580,7 @@ fun TicTacToeApp() {
 @Composable
 fun TicTacToePreview() {
     TicTacToeTheme {
-        TicTacToeApp()
+        TicTacToeApp(Firebase.database.reference.child("games").child("256"))
     }
 }
 
